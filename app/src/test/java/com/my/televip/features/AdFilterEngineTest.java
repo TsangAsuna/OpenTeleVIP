@@ -40,6 +40,26 @@ public class AdFilterEngineTest {
     }
 
     @Test
+    public void exactTextRuleMatchesWholeMessageOnly() {
+        AdFilterEngine engine = new AdFilterEngine();
+        engine.setRules(Arrays.asList("=Free Crypto\\nGiveaway!", "=限时优惠 点击领取"));
+
+        // Same text (case / zero-width / homoglyph insensitive) is blocked.
+        assertTrue(engine.matches("FR\u200BEE crypto\ngiveaway!", null, null));
+        assertTrue(engine.matches("限时优惠 点击领取", null, null));
+        // A longer or shorter message that only contains the text is not an exact match.
+        assertFalse(engine.matches("Free Crypto\nGiveaway! click here", null, null));
+        assertFalse(engine.matches("Free Crypto", null, null));
+        assertFalse(engine.matches("限时优惠 点击领取 立减", null, null));
+        // Exact rules count toward ruleCount and coexist with keywords/handles.
+        engine.setRules(Arrays.asList("airdrop", "@scam_bot", "=hello world"));
+        assertEquals(3, engine.ruleCount());
+        assertTrue(engine.matches("hello world", null, null));
+        assertTrue(engine.matches("big airdrop now", null, null));
+        assertFalse(engine.matches("hello world again", null, null));
+    }
+
+    @Test
     public void albumGroupingBlocksSiblings() {
         AdFilterEngine engine = new AdFilterEngine();
         assertFalse(engine.isGroupBlocked(12345L));

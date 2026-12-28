@@ -17,6 +17,8 @@ import java.util.Set;
  *   <li>Cyrillic, Greek, fullwidth and mathematical homoglyph folding to ASCII Latin</li>
  *   <li>Exact delimiter-bounded {@code @username} and {@code t.me/username} matching
  *       (so {@code t.me/kuai} never hides {@code t.me/kuaishou})</li>
+ *   <li>Exact whole-message rules: a line starting with {@code =} hides messages whose
+ *       normalized text equals the rest of the line (newlines escaped as {@code \n})</li>
  *   <li>Album ({@code grouped_id}) tracking so all photos/videos of a blocked album vanish together</li>
  * </ul>
  */
@@ -50,10 +52,12 @@ public final class AdFilterEngine {
 
     private volatile Set<String> exactHandles = Collections.emptySet();
     private volatile List<String> keywords = Collections.emptyList();
+    private volatile Set<String> exactTexts = Collections.emptySet();
     private final Set<Long> blockedGroupIds = Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<>());
 
     public void setRules(List<String> rawRules) {
         Set<String> handles = new HashSet<>();
+        Set<String> exact = new HashSet<>();
         List<String> kw = new ArrayList<>();
         if (rawRules != null) {
             int count = 0;
@@ -64,7 +68,13 @@ public final class AdFilterEngine {
                 if (trimmed.isEmpty() || trimmed.startsWith("#")) continue;
                 String norm = normalize(trimmed);
                 if (norm.isEmpty()) continue;
-                if (norm.startsWith("@")) {
+                if (norm.startsWith("=")) {
+                    String exactText = decodeExactRule(norm.substring(1)).trim();
+                    if (!exactText.isEmpty()) {
+                        exact.add(exactText);
+                        count++;
+                    }
+                } else if (norm.startsWith("@")) {
                     String h = norm.substring(1);
                     if (!h.isEmpty()) {
                         handles.add(h);
@@ -87,10 +97,27 @@ public final class AdFilterEngine {
         }
         this.exactHandles = handles;
         this.keywords = kw;
+        this.exactTexts = exact;
     }
 
     public int ruleCount() {
-        return exactHandles.size() + keywords.size();
+        return exactHandles.size() + keywords.size() + exactTexts.size();
+    }
+
+    /** Decodes backslash escapes (\n, \r, \\) in an exact whole-message rule. */
+    private static String decodeExactRule(String encoded) {
+        StringBuilder sb = new StringBuilder(encoded.length());
+        for (int i = 0; i < encoded.length(); i++) {
+            char c = encoded.charAt(i);
+            if (c == '\\' && i + 1 < encoded.length()) {
+                char next = encoded.charAt(i + 1);
+                if (next == 'n') { sb.append('\n'); i++; continue; }
+                if (next == 'r') { sb.append('\r'); i++; continue; }
+                if (next == '\\') { sb.append('\\'); i++; continue; }
+            }
+            sb.append(c);
+        }
+        return sb.toString();
     }
 
     public void clearBlockedGroups() {
@@ -129,9 +156,9 @@ public final class AdFilterEngine {
         return sb.toString();
     }
 
-    /** True if {@code text} matches any configured keyword or exact @handle / t.me/handle rule. */
+    /** True if {@code text} matches any configured keyword, exact-text or exact @handle / t.me/handle rule. */
     public boolean matches(String text, List<String> extraUrls, List<String> usernames) {
-        if (exactHandles.isEmpty() && keywords.isEmpty()) return false;
+        if (exactHandles.isEmpty() && keywords.isEmpty() && exactTexts.isEmpty()) return false;
 
         if (usernames != null && !exactHandles.isEmpty()) {
             for (String u : usernames) {
@@ -144,6 +171,7 @@ public final class AdFilterEngine {
 
         if (text != null && !text.isEmpty()) {
             String normText = normalize(text);
+            if (!exactTexts.isEmpty() && exactTexts.contains(normText.trim())) return true;
             if (matchesNormalized(normText)) return true;
         }
 
